@@ -1,0 +1,10 @@
+pre-commit:
+  jobs:
+    - name: Swift formatting and lint
+      run: xcrun swift-format lint --strict Package.swift --recursive Sources Tests
+    - name: Installed app workflow
+      run: Scripts/test-app
+commit-msg:
+  jobs:
+    - name: Conventional commits
+      run: mise exec -- npm run --silent commitlint -- --edit {1}

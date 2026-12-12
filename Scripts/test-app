@@ -1,0 +1,7 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+test -f Package.swift || { echo "RED: the native app package does not exist yet." >&2; exit 1; }
+Scripts/build-app
+swift build --product DownloadWorkflow
+python3 Tests/run-workflow.py "$(swift build --show-bin-path)/DownloadWorkflow" ".build/Mac Download Manager.app"

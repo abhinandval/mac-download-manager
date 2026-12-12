@@ -1,0 +1,11 @@
+{
+  "name": "mac-download-manager-dev-tools",
+  "private": true,
+  "scripts": {
+    "commitlint": "commitlint"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "20.5.3",
+    "@commitlint/config-conventional": "20.5.3"
+  }
+}

@@ -1,0 +1,31 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if [[ "$(uname -m)" != arm64 ]] ||
+   ! swift --version | grep -Fq 'Apple Swift version 6.4.2 ' ||
+   [[ "$(xcrun --sdk macosx --show-sdk-version)" != 27.2 ]]; then
+    echo "Select an Apple silicon developer toolchain with Swift 6.4.2 and the macOS 27.2 SDK." >&2
+    exit 1
+fi
+
+swift build --product MacDownloadManager
+swift build --product DownloadService
+bin="$(swift build --show-bin-path)"
+engine="$(Scripts/build-engine)"
+app=".build/Mac Download Manager.app"
+executables="$app/Contents/MacOS"
+licenses="$app/Contents/Resources/Licenses"
+mkdir -p "$executables" "$licenses"
+install -m 755 "$bin/MacDownloadManager" "$bin/DownloadService" "$engine" "$executables"
+install -m 644 AppInfo.plist "$app/Contents/Info.plist"
+install -m 644 LICENSE "$licenses/MacDownloadManager.txt"
+install -m 644 "$(dirname "$engine")/../COPYING" "$licenses/aria2.txt"
+install -m 644 "$(dirname "$engine")/../deps/wslay/COPYING" "$licenses/wslay.txt"
+
+for executable in "$executables/DownloadService" "$executables/aria2c"; do
+    codesign --force --sign - "$executable"
+done
+codesign --force --sign - "$app"
+codesign --verify --deep --strict "$app"
+printf '%s\n' "$PWD/$app"
