@@ -1,9 +1,18 @@
+import Darwin
 import Foundation
 import Network
 
 public enum QueueConnection {
   private static let maxMessageSize = 1_048_576
   private static let queue = DispatchQueue(label: "net.macdownloadmanager.queue")
+
+  public static func requirePrivateDirectory(at directory: URL) throws {
+    var info = stat()
+    guard lstat(directory.path, &info) == 0,
+      info.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR), info.st_uid == getuid(),
+      info.st_mode & 0o777 == 0o700
+    else { throw DownloadError("The local service directory is not private.") }
+  }
 
   public static func request(_ request: QueueRequest, at socket: URL) async throws -> QueueResponse
   {
@@ -46,14 +55,18 @@ public enum QueueConnection {
     async throws -> Value
   {
     var message = Data()
-    while message.count < maxMessageSize {
+    while true {
       let (data, ended) = try await receive(from: connection)
       if let data {
-        if let newline = data.firstIndex(of: 10) {
-          message.append(data.prefix(upTo: newline))
+        let newline = data.firstIndex(of: 10)
+        let frame = data.prefix(upTo: newline ?? data.endIndex)
+        guard message.count + frame.count < maxMessageSize else {
+          throw DownloadError("The queue message is too large.")
+        }
+        message.append(frame)
+        if newline != nil {
           return try JSONDecoder().decode(type, from: message)
         }
-        message.append(data)
       }
       if ended { break }
     }

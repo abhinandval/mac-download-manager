@@ -12,7 +12,16 @@ enum WorkflowFailure: Error {
 @main
 @MainActor
 struct Workflow {
-  static func main() async throws {
+  static func main() async {
+    do {
+      try await verify()
+    } catch {
+      FileHandle.standardError.write(Data("Workflow failed: \(error)\n".utf8))
+      exit(EXIT_FAILURE)
+    }
+  }
+
+  private static func verify() async throws {
     let arguments = CommandLine.arguments
     guard arguments.count == 6 else { throw WorkflowFailure.missingControl("test arguments") }
     _ = NSApplication.shared
@@ -25,21 +34,30 @@ struct Workflow {
       let submit = find("add-download", in: content) as? NSButton
     else { throw WorkflowFailure.missingControl("paste and download") }
 
-    link.stringValue = "ftp://example.invalid/file"
-    submit.performClick(nil)
-    try await wait("invalid URL message") {
-      labels(in: content).contains { $0.contains("HTTP or HTTPS") }
-    }
-    guard labels(in: content).contains("No downloads yet") else {
-      throw WorkflowFailure.missingControl("invalid URL must leave the queue empty")
+    for invalidLink in [
+      "ftp://example.invalid/file", "http://[::zz]/fixture.bin", "http://127.0.0.1:65536/file",
+    ] {
+      link.stringValue = invalidLink
+      submit.performClick(nil)
+      try await wait("invalid URL message for \(invalidLink)") {
+        labels(in: content).contains { $0.contains("HTTP or HTTPS") }
+      }
+      guard labels(in: content).contains("No downloads yet") else {
+        throw WorkflowFailure.missingControl("invalid URL must leave the queue empty")
+      }
     }
 
-    link.stringValue = arguments[3]
+    link.stringValue = arguments[3].replacingOccurrences(
+      of: "http://", with: "HTTP://", options: .anchored)
     submit.performClick(nil)
     try await wait("visible progress and speed") {
       labels(in: content).contains { label in
-        label.range(of: #"Downloading • [1-9][0-9]?% • [^0].*/s"#, options: .regularExpression)
-          != nil
+        guard
+          label.range(of: #"^Downloading • [1-9][0-9]?% • .+/s$"#, options: .regularExpression)
+            != nil,
+          let speed = label.components(separatedBy: " • ").last
+        else { return false }
+        return speed.contains { "123456789".contains($0) }
       }
     }
     try await wait("completed status") {
@@ -58,6 +76,7 @@ struct Workflow {
   }
 
   private static func labels(in view: NSView) -> [String] {
+    guard !view.isHidden else { return [] }
     let own = (view as? NSTextField).map { [$0.stringValue] } ?? []
     return own + view.subviews.flatMap { labels(in: $0) }
   }

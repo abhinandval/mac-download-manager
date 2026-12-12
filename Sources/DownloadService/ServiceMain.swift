@@ -27,16 +27,16 @@ enum ServiceMain {
     else {
       throw DownloadError("The download engine or destination is unavailable.")
     }
+    let directory = socket.deletingLastPathComponent()
+    try QueueConnection.requirePrivateDirectory(at: directory)
     let lock = open(socket.path + ".lock", O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_RDWR, 0o600)
     guard lock >= 0 else { throw DownloadError("Could not open the download service lock.") }
     defer { close(lock) }
     guard flock(lock, LOCK_EX | LOCK_NB) == 0 else { return }
 
-    if unlink(socket.path) != 0, errno != ENOENT {
-      throw DownloadError("Could not remove the previous service socket.")
-    }
+    try removeStaleSocket(at: socket)
     let (aria2, process) = try await Aria2.start(
-      engine: engine, destination: destination, serviceDirectory: socket.deletingLastPathComponent()
+      engine: engine, destination: destination, serviceDirectory: directory
     )
     defer {
       if process.isRunning { process.terminate() }
@@ -63,10 +63,7 @@ enum ServiceMain {
         try? await QueueConnection.send(response, through: connection)
       }
     }
-    defer {
-      listener.cancel()
-      unlink(socket.path)
-    }
+    defer { listener.cancel() }
     for await state in AsyncStream<NWListener.State>(
       bufferingPolicy: .bufferingNewest(8),
       {
@@ -80,6 +77,20 @@ enum ServiceMain {
       case .cancelled: return
       default: break
       }
+    }
+  }
+
+  private static func removeStaleSocket(at socket: URL) throws {
+    var info = stat()
+    if lstat(socket.path, &info) != 0 {
+      if errno == ENOENT { return }
+      throw DownloadError("Could not inspect the previous service socket.")
+    }
+    guard info.st_mode & mode_t(S_IFMT) == mode_t(S_IFSOCK), info.st_uid == getuid() else {
+      throw DownloadError("The service socket path is occupied by an unexpected file.")
+    }
+    guard unlink(socket.path) == 0 else {
+      throw DownloadError("Could not remove the previous service socket.")
     }
   }
 }

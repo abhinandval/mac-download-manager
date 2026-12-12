@@ -1,4 +1,3 @@
-import Darwin
 import DownloadProtocol
 import Foundation
 
@@ -34,11 +33,7 @@ public actor DownloadClient {
     } catch let error as CocoaError where error.code == .fileWriteFileExists {
       // A previous instance has already created its service directory.
     }
-    let attributes = try FileManager.default.attributesOfItem(atPath: directory.path)
-    guard attributes[.type] as? FileAttributeType == .typeDirectory,
-      (attributes[.ownerAccountID] as? NSNumber)?.uint32Value == getuid(),
-      (attributes[.posixPermissions] as? NSNumber)?.intValue == 0o700
-    else { throw DownloadError("The local service directory is not private.") }
+    try QueueConnection.requirePrivateDirectory(at: directory)
 
     socket = directory.appending(path: "queue.sock")
     launch = Launch(service: service, engine: engine, destination: destination)

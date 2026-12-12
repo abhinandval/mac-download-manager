@@ -66,9 +66,9 @@ struct Aria2: Sendable {
     let active: [Item] = try await call("aria2.tellActive")
     let stopped: [Item] = try await call("aria2.tellStopped", [0, 256])
     var ids = Set<String>()
-    return (stopped + active + waiting).compactMap { item in
+    return try (stopped + active + waiting).compactMap { item in
       guard ids.insert(item.gid).inserted else { return nil }
-      return item.download
+      return try item.download()
     }
   }
 
@@ -139,22 +139,27 @@ struct Aria2: Sendable {
     let errorMessage: String?
     let files: [File]
 
-    var download: Download {
+    func download() throws -> Download {
       let state: Download.Status
       switch status {
       case "active": state = .downloading
       case "complete": state = .completed
       case "error", "removed": state = .failed
-      default: state = .queued
+      case "waiting": state = .queued
+      default: throw DownloadError("The download engine returned an unknown transfer status.")
       }
+      guard let received = Int64(completedLength), received >= 0,
+        let total = Int64(totalLength), total >= 0,
+        let speed = Int64(downloadSpeed), speed >= 0
+      else { throw DownloadError("The download engine returned invalid transfer counts.") }
       let name = files.first.flatMap { file -> String? in
         if !file.path.isEmpty { return URL(filePath: file.path).lastPathComponent }
         return file.uris.first.flatMap { URL(string: $0.uri)?.lastPathComponent }
       }
       return Download(
         id: gid, name: name.flatMap { $0.isEmpty ? nil : $0 } ?? "Download",
-        status: state, bytesReceived: Int64(completedLength) ?? 0,
-        totalBytes: Int64(totalLength) ?? 0, bytesPerSecond: Int64(downloadSpeed) ?? 0,
+        status: state, bytesReceived: received,
+        totalBytes: total, bytesPerSecond: speed,
         failure: errorMessage
       )
     }

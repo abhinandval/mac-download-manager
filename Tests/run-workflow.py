@@ -1,8 +1,10 @@
 """Run the app queue workflow against a slow HTTP download and the packaged service."""
 
 import hashlib
+import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import socket as unix_socket
 import subprocess
 import sys
 import tempfile
@@ -39,11 +41,18 @@ def run(workflow, app):
         socket = directory / "queue.sock"
         destination = directory / "Downloads"
         destination.mkdir()
+        helper_arguments = [helpers / "DownloadService", socket, helpers / "aria2c", destination]
+
+        socket.write_text("not a service socket")
+        rejected = subprocess.run(helper_arguments, capture_output=True, timeout=5, text=True)
+        if rejected.returncode == 0 or socket.read_text() != "not a service socket":
+            raise RuntimeError("The download service must preserve a file occupying the socket path.")
+        socket.unlink()
 
         with ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
             threading.Thread(target=server.serve_forever, daemon=True).start()
             service = subprocess.Popen(
-                [helpers / "DownloadService", socket, helpers / "aria2c", destination],
+                helper_arguments,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -55,6 +64,15 @@ def run(workflow, app):
                     time.sleep(0.05)
                 if not socket.is_socket():
                     raise RuntimeError("The packaged service did not create its queue socket.")
+
+                with unix_socket.socket(unix_socket.AF_UNIX) as connection:
+                    connection.settimeout(5)
+                    connection.connect(str(socket))
+                    connection.sendall(b" " * 1_048_575 + b"{}\n")
+                    with connection.makefile("rb") as reply:
+                        message = json.loads(reply.readline())
+                if "The queue message is too large." not in message.get("failure", {}).values():
+                    raise RuntimeError("The service did not reject an oversized queue message.")
 
                 subprocess.run(
                     [

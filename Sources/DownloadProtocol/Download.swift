@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 public struct DirectDownload: Sendable {
@@ -7,14 +8,27 @@ public struct DirectDownload: Sendable {
     let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
     guard
       value.utf8.count <= 8_192,
-      let url = URL(string: value, encodingInvalidCharacters: false),
-      let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
-      let host = url.host(), !host.isEmpty,
+      let separator = value.firstIndex(of: ":"),
+      ["http", "https"].contains(value[..<separator].lowercased()),
+      let url = URL(
+        string: value[..<separator].lowercased() + value[separator...],
+        encodingInvalidCharacters: false),
+      let host = url.host(), !host.isEmpty, Self.isValidHost(host),
+      url.port.map({ (1...65535).contains($0) }) ?? true,
       url.user() == nil, url.password() == nil
     else {
       throw DownloadError("Enter a valid HTTP or HTTPS download link.")
     }
     self.url = url
+  }
+
+  private static func isValidHost(_ host: String) -> Bool {
+    guard host.contains(":") else { return true }
+    let scopedAddress = host.components(separatedBy: "%25")
+    guard scopedAddress.count == 1 || (scopedAddress.count == 2 && !scopedAddress[1].isEmpty)
+    else { return false }
+    var address = in6_addr()
+    return inet_pton(AF_INET6, scopedAddress[0], &address) == 1
   }
 }
 
